@@ -53,7 +53,7 @@ Other demo tokens: `scripts/token.sh tenant-b auditor-2 "audit:read"` (another t
 ./mvnw verify        # Windows: mvnw.cmd verify   (JDK 21 + Docker; Dev Services starts postgres:18)
 ```
 
-**125 tests, all passing:** 47 unit tests (no framework, no DB) and 78 integration tests (`@QuarkusTest` over HTTP against a real `postgres:18` container).
+**126 tests, all passing:** 48 unit tests (no framework, no DB) and 78 integration tests (`@QuarkusTest` over HTTP against a real `postgres:18` container).
 
 | Brief asks to test | Where |
 |---|---|
@@ -84,7 +84,7 @@ Other demo tokens: `scripts/token.sh tenant-b auditor-2 "audit:read"` (another t
 | R10 | Code, tests, Dockerfile, Compose, README with run/test commands and curl | ✅ |
 | R11 | Tests for every listed behaviour | ✅ (table above) |
 | R12 | README notes (AWS, durability, consistency, scale, contract, retries/backpressure, time, limitations, AI) | ✅ (below) |
-| R13 | Optional Terraform/CDK sketch | ❌ not done (prioritised tests and notes) |
+| R13 | Optional Terraform/CDK sketch | ✅ [`infra/terraform/`](infra/terraform/main.tf) (sketch: not applied or validated) |
 
 ### Assumptions (where the brief left room)
 
@@ -206,6 +206,8 @@ AZ. Recovery: Aurora failover (typically under a minute; producers see 503s or t
 for regional DR. Flyway migrations are forward-only and run once per release (Job, not per replica).
 
 ### AWS services per component (enterprise deployment)
+Sketched as Terraform in [`infra/terraform/main.tf`](infra/terraform/main.tf) (VPC, EKS, ECR, Aurora + RDS Proxy, KMS, WORM S3 archive, WAF).
+
 | Component | Service | Why |
 |---|---|---|
 | API runtime | **EKS** (multi-AZ node groups, HPA), images in **ECR** with scanning | Matches the existing Kubernetes/Quarkus platform; stateless replicas scale out |
@@ -232,7 +234,6 @@ for regional DR. Flyway migrations are forward-only and run once per release (Jo
 ---
 
 ## Limitations and what I would do next
-- No Terraform/CDK sketch (optional stretch; time went to tests and these notes).
 - No rate limiting (429), metrics endpoint or JSON logging yet; I would add Micrometer metrics for 503s and pool
   wait time first.
 - Future `occurredAt` is not bounded; I would reject more than a few minutes ahead once producers' clocks are known.
@@ -262,7 +263,7 @@ reference notes loaded as context. Every commit carries a `Co-Authored-By: Claud
 - **What I did:** set the constraints (DRY/SOLID without speculative abstraction, no tautological tests, an
   explicit race/TOCTOU review), chose between options where the brief was open, reviewed the code, and ran
   everything. I can explain each decision above.
-- **How it was verified:** nothing was accepted on the AI's word. The 125 automated tests run over HTTP against a
+- **How it was verified:** nothing was accepted on the AI's word. The 126 automated tests run over HTTP against a
   real Postgres 18 container; the Compose stack was exercised by hand as listed above; and a separate AI review
   pass read the code without seeing the author's reasoning.
 - **Problems caught in review** (each now fixed and covered by a test): a mutable WHERE-clause builder that let the
