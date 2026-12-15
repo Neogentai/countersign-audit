@@ -69,10 +69,28 @@ class EventParserTest {
     }
 
     @Test
-    void rejectsNumbersBeyondLong() {
+    void capsCountsAtTheLargestExactJsonInteger() {
         var body = example();
+        body.put("recordCount", EventParser.MAX_RECORD_COUNT);
+        assertThat(EventParser.parse(body).recordCount()).isEqualTo(9_007_199_254_740_991L);
+        body.put("recordCount", EventParser.MAX_RECORD_COUNT + 1);
+        assertThat(errorsOf(body)).extracting(FieldError::field).containsExactly("recordCount");
         body.put("recordCount", new BigInteger("9223372036854775808"));
-        assertThat(errorsOf(body)).extracting(FieldError::message).containsExactly("is too large");
+        assertThat(errorsOf(body)).extracting(FieldError::field).containsExactly("recordCount");
+    }
+
+    @Test
+    void rejectsTextThePostgresDriverCannotStoreFaithfully() {
+        var body = example();
+        body.put("eventId", "a\ud800");      // unpaired surrogate: the driver would store "a?"
+        body.put("userId", "user\u0000b");   // NUL: Postgres rejects it
+        body.put("datasetId", "data\u0007"); // other control characters
+        assertThat(errorsOf(body)).extracting(FieldError::field)
+                .containsExactlyInAnyOrder("eventId", "userId", "datasetId");
+        body.put("eventId", "evt-\uD83D\uDE80"); // a valid surrogate pair (emoji) is fine
+        body.put("userId", "user-b");
+        body.put("datasetId", "dataset-a");
+        assertThat(EventParser.parse(body).eventId()).isEqualTo("evt-\uD83D\uDE80");
     }
 
     @Test

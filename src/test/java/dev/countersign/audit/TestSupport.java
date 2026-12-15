@@ -120,6 +120,11 @@ public final class TestSupport {
         return as(token).contentType(ContentType.JSON).body(json(event)).post("/v1/audit/events").then();
     }
 
+    /** Test set-up: the event must be newly accepted, so a broken set-up can never pass silently. */
+    public static void accepted(String token, Map<String, Object> event) {
+        post(token, event).statusCode(201);
+    }
+
     public static ValidatableResponse access(String token, String datasetId, String from, String to) {
         return as(token).queryParam("datasetId", datasetId).queryParam("from", from).queryParam("to", to)
                 .get("/v1/audit/access").then();

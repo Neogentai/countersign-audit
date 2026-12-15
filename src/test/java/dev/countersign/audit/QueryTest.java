@@ -3,6 +3,7 @@ package dev.countersign.audit;
 import static dev.countersign.audit.TestSupport.DAY_FROM;
 import static dev.countersign.audit.TestSupport.DAY_TO;
 import static dev.countersign.audit.TestSupport.access;
+import static dev.countersign.audit.TestSupport.accepted;
 import static dev.countersign.audit.TestSupport.accessEvent;
 import static dev.countersign.audit.TestSupport.as;
 import static dev.countersign.audit.TestSupport.ingest;
@@ -23,12 +24,17 @@ import static org.hamcrest.Matchers.nullValue;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.path.json.JsonPath;
 import io.restassured.specification.RequestSpecification;
+import jakarta.inject.Inject;
+import java.math.BigInteger;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -37,11 +43,14 @@ import org.junit.jupiter.params.provider.MethodSource;
 @QuarkusTest
 class QueryTest {
 
+    @Inject
+    DataSource dataSource;
+
     @Test
     void windowIsHalfOpenAndOffsetsAreNormalisedToUtc() {
         String tenant = newTenant();
         String w = writer(tenant);
-        post(w, with(accessEvent("before"), "occurredAt", "2026-10-22T13:59:59.999999Z")).statusCode(201);
+        accepted(w, with(accessEvent("before"), "occurredAt", "2026-10-22T13:59:59.999999Z"));
         post(w, with(with(accessEvent("at-from"), "occurredAt", "2026-10-22T14:00:00Z"), "recordCount", 10))
                 .statusCode(201);
         post(w, with(with(accessEvent("last"), "occurredAt", "2026-10-22T14:59:59.999999Z"), "recordCount", 100))
@@ -62,8 +71,8 @@ class QueryTest {
     @Test
     void ingestWindowIsHalfOpenToo() {
         String tenant = newTenant();
-        post(writer(tenant), with(ingestEvent("at-from", "p", 5), "occurredAt", "2026-10-22T14:00:00Z"));
-        post(writer(tenant), with(ingestEvent("at-to", "p", 7), "occurredAt", "2026-10-22T15:00:00Z"));
+        accepted(writer(tenant), with(ingestEvent("at-from", "p", 5), "occurredAt", "2026-10-22T14:00:00Z"));
+        accepted(writer(tenant), with(ingestEvent("at-to", "p", 7), "occurredAt", "2026-10-22T15:00:00Z"));
         ingest(reader(tenant), "2026-10-22T14:00:00Z", "2026-10-22T15:00:00Z")
                 .body("totalRecordCount", equalTo(5)).body("groups", hasSize(1));
     }
@@ -72,9 +81,9 @@ class QueryTest {
     void lateAndOutOfOrderEventsAreReportedByOccurrenceTime() {
         String tenant = newTenant();
         String w = writer(tenant);
-        post(w, with(with(accessEvent("e-14"), "occurredAt", "2026-10-22T14:00:00Z"), "recordCount", 1));
-        post(w, with(with(accessEvent("e-12"), "occurredAt", "2026-10-22T12:00:00Z"), "recordCount", 2));
-        post(w, with(with(accessEvent("e-13"), "occurredAt", "2026-10-22T13:00:00Z"), "recordCount", 3));
+        accepted(w, with(with(accessEvent("e-14"), "occurredAt", "2026-10-22T14:00:00Z"), "recordCount", 1));
+        accepted(w, with(with(accessEvent("e-12"), "occurredAt", "2026-10-22T12:00:00Z"), "recordCount", 2));
+        accepted(w, with(with(accessEvent("e-13"), "occurredAt", "2026-10-22T13:00:00Z"), "recordCount", 3));
 
         access(reader(tenant), "dataset-a", DAY_FROM, DAY_TO)
                 .body("items.eventId", contains("e-12", "e-13", "e-14"))
@@ -91,7 +100,7 @@ class QueryTest {
     @Test
     void receiptTimeIsNeverUsedForWindows() {
         String tenant = newTenant();
-        post(writer(tenant), with(accessEvent("old"), "occurredAt", "2025-01-01T00:00:00Z")).statusCode(201);
+        accepted(writer(tenant), with(accessEvent("old"), "occurredAt", "2025-01-01T00:00:00Z"));
         Instant now = Instant.now();
         access(reader(tenant), "dataset-a", now.minus(1, ChronoUnit.HOURS).toString(),
                 now.plus(1, ChronoUnit.HOURS).toString()).body("eventCount", equalTo(0));
@@ -103,10 +112,10 @@ class QueryTest {
     void accessFiltersByUserAndServiceAndDataset() {
         String tenant = newTenant();
         String w = writer(tenant);
-        post(w, accessEvent("a"));
-        post(w, with(accessEvent("b"), "userId", "user-c"));
-        post(w, with(accessEvent("c"), "serviceName", "bulk-export"));
-        post(w, with(accessEvent("d"), "datasetId", "dataset-z"));
+        accepted(w, accessEvent("a"));
+        accepted(w, with(accessEvent("b"), "userId", "user-c"));
+        accepted(w, with(accessEvent("c"), "serviceName", "bulk-export"));
+        accepted(w, with(accessEvent("d"), "datasetId", "dataset-z"));
 
         access(reader(tenant), "dataset-a", DAY_FROM, DAY_TO).body("eventCount", equalTo(3));
         filtered(reader(tenant)).queryParam("userId", "user-c").get("/v1/audit/access").then()
@@ -121,11 +130,11 @@ class QueryTest {
     void ingestFiltersApply() {
         String tenant = newTenant();
         String w = writer(tenant);
-        post(w, ingestEvent("1", "p1", 1));
-        post(w, ingestEvent("2", "p2", 2));
-        post(w, with(ingestEvent("3", "p1", 4), "userId", "svc-other"));
-        post(w, with(ingestEvent("4", "p1", 8), "serviceName", "other-gateway"));
-        post(w, with(ingestEvent("5", "p1", 16), "datasetId", "dataset-b"));
+        accepted(w, ingestEvent("1", "p1", 1));
+        accepted(w, ingestEvent("2", "p2", 2));
+        accepted(w, with(ingestEvent("3", "p1", 4), "userId", "svc-other"));
+        accepted(w, with(ingestEvent("4", "p1", 8), "serviceName", "other-gateway"));
+        accepted(w, with(ingestEvent("5", "p1", 16), "datasetId", "dataset-b"));
 
         ingestWith(reader(tenant), "providerId", "p2").body("totalRecordCount", equalTo(2));
         ingestWith(reader(tenant), "userId", "svc-other").body("totalRecordCount", equalTo(4));
@@ -142,7 +151,7 @@ class QueryTest {
         for (int i = 0; i < 5; i++) {
             // Two events share a timestamp to exercise the id tiebreaker.
             String at = i < 2 ? "2026-10-22T10:00:00Z" : "2026-10-22T1" + i + ":00:00Z";
-            post(w, with(with(accessEvent("p-" + i), "occurredAt", at), "recordCount", i + 1)).statusCode(201);
+            accepted(w, with(with(accessEvent("p-" + i), "occurredAt", at), "recordCount", i + 1));
         }
         List<String> seen = new ArrayList<>();
         String cursor = null;
@@ -173,6 +182,41 @@ class QueryTest {
     }
 
     @Test
+    void accessReportsOnlyAccessEventsForTheRequestedDataset() {
+        String tenant = newTenant();
+        String w = writer(tenant);
+        accepted(w, accessEvent("access-a"));
+        accepted(w, ingestEvent("ingest-a", "prov-1", 999)); // same dataset, other kind
+        accepted(w, with(accessEvent("access-b"), "datasetId", "dataset-b"));
+
+        access(reader(tenant), "dataset-a", DAY_FROM, DAY_TO)
+                .body("items.eventId", contains("access-a"))
+                .body("eventCount", equalTo(1)).body("totalRecordCount", equalTo(25));
+    }
+
+    @Test
+    void totalsBeyondTheRangeOfALongAreExact() throws Exception {
+        // 1025 events at the per-event cap (2^53 - 1) sum past Long.MAX_VALUE. Seeded with one SQL statement
+        // because this exercises the read path; the write path's cap is covered elsewhere.
+        String tenant = newTenant();
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("""
+                     insert into audit_event (tenant_id, reporter_sub, event_id, kind, service_name, user_id,
+                                              dataset_id, provider_id, occurred_at, record_count)
+                     select ?, 'svc', 'big-' || g, 'INGEST', 'gw', 'u', 'dataset-a', 'p',
+                            timestamptz '2026-10-22T14:00:00Z', 9007199254740991
+                     from generate_series(1, 1025) g""")) {
+            ps.setString(1, tenant);
+            ps.executeUpdate();
+        }
+        String expected = BigInteger.valueOf(9_007_199_254_740_991L).multiply(BigInteger.valueOf(1025)).toString();
+        assertThat(new BigInteger(expected)).isGreaterThan(BigInteger.valueOf(Long.MAX_VALUE));
+
+        String body = ingest(reader(tenant), DAY_FROM, DAY_TO).statusCode(200).extract().asString();
+        assertThat(body).contains("\"totalRecordCount\":" + expected).contains("\"recordCount\":" + expected);
+    }
+
+    @Test
     void repeatedParametersAre400InsteadOfSilentlyPickingOne() {
         filtered(reader(newTenant())).queryParam("userId", "user-a", "user-b").get("/v1/audit/access").then()
                 .statusCode(400).body("errors.field", hasItem("userId"));
@@ -192,6 +236,7 @@ class QueryTest {
                 Arguments.of(with(with(ok, "from", DAY_TO), "to", DAY_FROM), "from"),
                 Arguments.of(with(ok, "userId", ""), "userId"),
                 Arguments.of(with(ok, "serviceName", " "), "serviceName"),
+                Arguments.of(with(ok, "datasetId", "dataset\u0000a"), "datasetId"),
                 Arguments.of(with(ok, "limit", "0"), "limit"),
                 Arguments.of(with(ok, "limit", "1001"), "limit"),
                 Arguments.of(with(ok, "limit", "ten"), "limit"),

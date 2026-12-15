@@ -23,32 +23,41 @@ final class QueryParams {
     record Window(Instant from, Instant to) {}
 
     /**
-     * Keyset position: the last (occurredAt, id) returned. Opaque to clients (base64url of
-     * "epochMicros:id") so the encoding can change without breaking them.
+     * Keyset position: the last (occurredAt, reporterSub, eventId) returned. Every part is the caller's own
+     * tenant data, so the cursor reveals nothing about other tenants. Opaque to clients (three base64url
+     * parts joined by '.') so the encoding can change without breaking them.
      */
-    record Cursor(Instant occurredAt, long id) {
+    record Cursor(Instant occurredAt, String reporterSub, String eventId) {
+
+        private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
+        private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
         String encode() {
             long micros = Math.addExact(Math.multiplyExact(occurredAt.getEpochSecond(), 1_000_000L),
                     occurredAt.getNano() / 1_000);
-            return Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString((micros + ":" + id).getBytes(StandardCharsets.UTF_8));
+            return part(Long.toString(micros)) + "." + part(reporterSub) + "." + part(eventId);
         }
 
         static Cursor decode(String raw) {
-            String decoded = new String(Base64.getUrlDecoder().decode(raw), StandardCharsets.UTF_8);
-            int colon = decoded.indexOf(':');
-            if (colon < 1) {
+            String[] parts = raw.split("\\.", -1);
+            if (parts.length != 3) {
                 throw new IllegalArgumentException("malformed cursor");
             }
-            long micros = Long.parseLong(decoded.substring(0, colon));
-            long id = Long.parseLong(decoded.substring(colon + 1));
+            long micros = Long.parseLong(text(parts[0]));
             Instant at = Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L),
                     Math.floorMod(micros, 1_000_000L) * 1_000L);
             if (!Timestamps.isSupported(at)) {
                 throw new IllegalArgumentException("cursor position out of range");
             }
-            return new Cursor(at, id);
+            return new Cursor(at, text(parts[1]), text(parts[2]));
+        }
+
+        private static String part(String value) {
+            return ENCODER.encodeToString(value.getBytes(StandardCharsets.UTF_8));
+        }
+
+        private static String text(String part) {
+            return new String(DECODER.decode(part), StandardCharsets.UTF_8);
         }
     }
 

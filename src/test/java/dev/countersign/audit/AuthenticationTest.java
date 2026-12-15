@@ -89,6 +89,13 @@ class AuthenticationTest {
     }
 
     @Test
+    void tokenWithoutSubjectIs401() {
+        String noSubject = Jwt.issuer(ISSUER).audience(AUDIENCE).claim("tenantId", newTenant())
+                .claim("scope", WRITE).sign();
+        post(noSubject, accessEvent("e")).statusCode(401);
+    }
+
+    @Test
     void readScopeCannotWrite() {
         post(reader(newTenant()), accessEvent("e")).statusCode(403);
     }

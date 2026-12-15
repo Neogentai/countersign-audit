@@ -12,6 +12,7 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
+import java.math.BigInteger;
 import java.util.List;
 import org.jboss.resteasy.reactive.RestQuery;
 
@@ -28,12 +29,10 @@ public class AuditQueryResource {
     public record AccessItem(String eventId, String userId, String serviceName, long recordCount,
                              String occurredAt) {}
 
-    public record AccessReport(String datasetId, String from, String to, long totalRecordCount, long eventCount,
+    public record AccessReport(String datasetId, String from, String to, BigInteger totalRecordCount, long eventCount,
                                List<AccessItem> items, String nextCursor) {}
 
-    public record IngestGroup(String datasetId, String providerId, long recordCount, long eventCount) {}
-
-    public record IngestReport(String from, String to, long totalRecordCount, List<IngestGroup> groups) {}
+    public record IngestReport(String from, String to, BigInteger totalRecordCount, List<IngestGroup> groups) {}
 
     private final CallerContext callerContext;
     private final AuditQueryRepository repository;
@@ -68,7 +67,7 @@ public class AuditQueryResource {
                         r.occurredAt().toString()))
                 .toList();
         String next = page.hasMore()
-                ? new QueryParams.Cursor(page.rows().getLast().occurredAt(), page.rows().getLast().id()).encode()
+                ? cursorAfter(page.rows().getLast())
                 : null;
         return new AccessReport(filter.datasetId(), filter.window().from().toString(),
                 filter.window().to().toString(), page.totalRecordCount(), page.eventCount(), items, next);
@@ -92,10 +91,12 @@ public class AuditQueryResource {
                 v.optionalText("serviceName", serviceName));
         v.throwIfInvalid("Invalid query");
 
-        List<IngestGroup> groups = repository.ingestTotals(filter).stream()
-                .map(r -> new IngestGroup(r.datasetId(), r.providerId(), r.recordCount(), r.eventCount()))
-                .toList();
-        long total = groups.stream().mapToLong(IngestGroup::recordCount).sum();
+        List<IngestGroup> groups = repository.ingestTotals(filter);
+        BigInteger total = groups.stream().map(IngestGroup::recordCount).reduce(BigInteger.ZERO, BigInteger::add);
         return new IngestReport(filter.window().from().toString(), filter.window().to().toString(), total, groups);
+    }
+
+    private static String cursorAfter(AuditQueryRepository.AccessRow last) {
+        return new QueryParams.Cursor(last.occurredAt(), last.reporterSub(), last.eventId()).encode();
     }
 }

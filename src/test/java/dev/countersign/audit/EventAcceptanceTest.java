@@ -137,6 +137,7 @@ class EventAcceptanceTest {
 
         access(reader(victim), "dataset-a", DAY_FROM, DAY_TO).body("totalRecordCount", equalTo(0))
                 .body("items", hasSize(0));
+        ingest(reader(victim), DAY_FROM, DAY_TO).body("groups", hasSize(0));
         access(reader(tenant), "dataset-a", DAY_FROM, DAY_TO).body("totalRecordCount", equalTo(25));
         // A reader cannot widen its view with headers either.
         as(reader(victim)).header("X-Tenant-Id", tenant).header("tenantId", tenant)
@@ -179,7 +180,11 @@ class EventAcceptanceTest {
                 Arguments.of("recordCount fractional", with(ok, "recordCount", new RawJson("25.5")), "recordCount"),
                 Arguments.of("recordCount as string", with(ok, "recordCount", "25"), "recordCount"),
                 Arguments.of("recordCount too large", with(ok, "recordCount", new RawJson("9223372036854775808")),
-                        "recordCount"));
+                        "recordCount"),
+                Arguments.of("recordCount above 2^53-1", with(ok, "recordCount", new RawJson("9007199254740992")),
+                        "recordCount"),
+                Arguments.of("NUL in an id", with(ok, "userId", new RawJson("\"user\\u0000b\"")), "userId"),
+                Arguments.of("control character", with(ok, "datasetId", new RawJson("\"data\\u0007\"")), "datasetId"));
     }
 
     @ParameterizedTest(name = "{0} -> 400")

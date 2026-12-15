@@ -5,7 +5,6 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.net.URI;
-import java.util.List;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.MismatchedInputException;
@@ -19,15 +18,15 @@ public class ProblemMappers {
     @ServerExceptionMapper
     public Response audit(AuditException e, UriInfo uri) {
         return switch (e) {
-            case AuditException.InvalidRequest invalid -> respond(new Problem(URI.create("about:blank"),
-                    "Bad Request", 400, invalid.getMessage(), instance(uri), invalid.errors()));
+            case AuditException.InvalidRequest invalid -> respond(Problem.of(400, "Bad Request",
+                    invalid.getMessage(), instance(uri), invalid.errors()));
             case AuditException.Conflict conflict -> respond(Problem.of(409, "Conflict", conflict.getMessage(),
                     instance(uri)));
             case AuditException.Unavailable unavailable -> {
                 Log.warnf(unavailable.getCause(), "Transient storage failure on %s", uri.getPath());
                 yield Response.status(503).type(Problem.MEDIA_TYPE).header("Retry-After", RETRY_AFTER_SECONDS)
                         .entity(Problem.of(503, "Service Unavailable",
-                                "Transient storage failure; nothing was recorded. Retry the same request.",
+                                "Transient storage failure. Retry the same request: an event is recorded at most once.",
                                 instance(uri)))
                         .build();
             }
@@ -37,8 +36,7 @@ public class ProblemMappers {
     /** Wrong JSON shape (for example an array instead of an object). Beats Quarkus' empty-body 400. */
     @ServerExceptionMapper
     public Response mismatchedInput(MismatchedInputException e, UriInfo uri) {
-        return respond(new Problem(URI.create("about:blank"), "Bad Request", 400,
-                "Request body must be a JSON object", instance(uri), List.of()));
+        return respond(Problem.of(400, "Bad Request", "Request body must be a JSON object", instance(uri)));
     }
 
     /** Malformed JSON. */

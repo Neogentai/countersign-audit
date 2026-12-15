@@ -65,6 +65,18 @@ public final class Validation {
             reject(field, "must be at most " + MAX_TEXT_LENGTH + " characters");
             return null;
         }
+        if (!isStorable(s)) {
+            reject(field, "must not contain control characters or unpaired surrogates");
+            return null;
+        }
         return s;
+    }
+
+    /**
+     * Postgres rejects NUL, and the JDBC driver silently rewrites an unpaired surrogate to '?', so two
+     * different eventIds could be stored as the same key. Both must be a 400, never a 500 or a merge.
+     */
+    private static boolean isStorable(String s) {
+        return s.codePoints().noneMatch(cp -> Character.isISOControl(cp) || Character.getType(cp) == Character.SURROGATE);
     }
 }

@@ -19,6 +19,12 @@ import java.util.stream.Collectors;
  */
 final class EventParser {
 
+    /**
+     * 2^53 - 1: the largest integer every JSON parser represents exactly (RFC 7493, I-JSON). Totals are
+     * summed as arbitrary-precision numbers, so many large events cannot overflow a query.
+     */
+    static final long MAX_RECORD_COUNT = 9_007_199_254_740_991L;
+
     private static final String KIND_RULE = "must be one of " + Arrays.stream(AuditEvent.Kind.values())
             .map(Enum::name).collect(Collectors.joining(", "));
 
@@ -64,12 +70,12 @@ final class EventParser {
             v.reject("recordCount", "is required");
             return null;
         }
-        if (value instanceof BigInteger) {
-            v.reject("recordCount", "is too large");
+        if (!(value instanceof Integer || value instanceof Long || value instanceof BigInteger)) {
+            v.reject("recordCount", "must be a JSON integer");
             return null;
         }
-        if (!(value instanceof Integer || value instanceof Long)) {
-            v.reject("recordCount", "must be a JSON integer");
+        if (value instanceof BigInteger || ((Number) value).longValue() > MAX_RECORD_COUNT) {
+            v.reject("recordCount", "must be at most " + MAX_RECORD_COUNT);
             return null;
         }
         long count = ((Number) value).longValue();

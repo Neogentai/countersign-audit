@@ -53,7 +53,7 @@ Other demo tokens: `scripts/token.sh tenant-b auditor-2 "audit:read"` (another t
 ./mvnw verify        # Windows: mvnw.cmd verify   (JDK 21 + Docker; Dev Services starts postgres:18)
 ```
 
-**126 tests, all passing:** 48 unit tests (no framework, no DB) and 78 integration tests (`@QuarkusTest` over HTTP against a real `postgres:18` container).
+**138 tests, all passing:** 53 unit tests (no framework, no DB) and 85 integration tests (`@QuarkusTest` over HTTP against a real `postgres:18` container).
 
 | Brief asks to test | Where |
 |---|---|
@@ -64,7 +64,7 @@ Other demo tokens: `scripts/token.sh tenant-b auditor-2 "audit:read"` (another t
 | Time boundaries | `QueryTest` (`from` inclusive, `to` exclusive at µs precision, `+02:00` bounds normalised to UTC, invalid windows 400) |
 | Late / out-of-order events | `QueryTest` (sorted by occurrence time, late arrival appears in an already-queried window, receipt time never used) |
 | Failure / restart | `FailureAndDurabilityTest` (real lock timeout → 503 + `Retry-After`, zero rows written, retry → 201 once; 2xx ⇒ already committed), `scripts/restart-check.sh` (app and Postgres restarts) |
-| Units | `EventParserTest`, `AuditEventServiceTest`, `QueryParamsTest`, `WhereTest`, `StorageTest`, `TimestampsTest` |
+| Units | `EventParserTest`, `AuditEventServiceTest`, `QueryParamsTest`, `WhereTest`, `StorageTest`, `TimestampsTest`, `ProblemMappersTest` (500s leak nothing) |
 
 ---
 
@@ -93,8 +93,11 @@ Other demo tokens: `scripts/token.sh tenant-b auditor-2 "audit:read"` (another t
 2. **"Identical"** compares normalised values: `2026-10-22T14:00:00Z` and `2026-10-22T09:00:00-05:00` are the same
    event. The dedup key spans both kinds (reusing an `eventId` with a different `kind` is a 409).
 3. **Strict types:** `recordCount` must be a JSON integer (`25.5`, `25.0`, `"25"` → 400; Jackson would otherwise
-   coerce them silently). Text fields are non-blank and at most 256 characters. Timestamps are truncated to
-   microseconds (Postgres precision). `providerId` is optional on ACCESS and stored when given.
+   coerce them silently) of at most 2⁵³−1, the largest integer every JSON parser holds exactly (RFC 7493). Totals
+   are arbitrary-precision, so they cannot overflow. Text fields are non-blank, at most 256 characters, and free of
+   control characters and unpaired surrogates (Postgres rejects NUL, and the JDBC driver would silently turn a lone
+   surrogate into `?`, merging distinct eventIds). Timestamps are truncated to microseconds (Postgres precision).
+   `providerId` is optional on ACCESS and stored when given.
 4. **Unknown body fields are ignored** (tolerant reader, so producers can add fields ahead of the service).
    A `tenantId` in the body or any header is never read.
 5. **Scopes** come from the OAuth 2-style space-delimited `scope` claim; tokens must also carry `iss` and `aud`.
@@ -136,14 +139,17 @@ Postgres and re-queries.
 
 **Transient failures → 503.** SQLSTATE classes `08` (connection), `40` (serialization/deadlock), `53`
 (resources), `57` (statement timeout, admin shutdown), `55P03` (lock timeout) and pool-acquisition timeouts map to
-`503` + `Retry-After: 2` with a problem body. Nothing was committed in those cases. If a commit succeeded but the
-response was lost, the producer's retry is answered `200 DUPLICATE`: idempotency makes the ambiguous case safe.
+`503` + `Retry-After: 2` with a problem body. Almost always nothing was committed. The one ambiguous case is a
+connection lost *during* commit: the row may exist, and the producer's retry is then answered `200 DUPLICATE`.
+Either way, retrying the same request is safe and the event is recorded at most once.
 
 **Indexes.** Two partial covering B-trees, one per query, both leading with `tenant_id`:
-`(tenant_id, dataset_id, occurred_at, id) INCLUDE (user_id, service_name, record_count, event_id) WHERE kind='ACCESS'`
+`(tenant_id, dataset_id, occurred_at, reporter_sub, event_id) INCLUDE (user_id, service_name, record_count) WHERE kind='ACCESS'`
 and `(tenant_id, occurred_at) INCLUDE (dataset_id, provider_id, user_id, service_name, record_count) WHERE kind='INGEST'`.
 Each insert maintains the PK plus one partial index. Optional filters are appended as real predicates (not
-`? IS NULL OR col = ?`) so the planner sees each query shape.
+`? IS NULL OR col = ?`) so the planner sees each query shape. There is deliberately no global sequence: the
+pagination tiebreaker is the tenant's own `(reporter_sub, event_id)`, so a cursor reveals nothing about other
+tenants' write volume.
 
 **Why plain JDBC, not Hibernate:** the write is one statement with `ON CONFLICT … RETURNING` and the reads are
 two aggregates; an ORM would add mapping without removing any SQL. **Why a small pool (10, default 50):** Postgres
@@ -162,7 +168,7 @@ turns overload into fast 503s instead of an unbounded queue.
 Acceptance and query visibility **do not differ** here: both use the primary, and a 2xx is sent only after
 commit, so a reader who queries after the acknowledgement sees the event (read-your-writes). Each response is a
 consistent snapshot: items and totals agree. Across *pages*, each request takes a fresh snapshot, so totals can
-grow between pages if late events arrive; keyset pagination on `(occurred_at, id)` never repeats or skips rows that
+grow between pages if late events arrive; keyset pagination on `(occurred_at, reporter_sub, event_id)` never repeats or skips rows that
 existed when the first page was read. If reads move to replicas (below), visibility becomes *bounded-stale*
 (Aurora replica lag is typically well under a second) and I would return an `asOf` watermark.
 
@@ -263,10 +269,18 @@ reference notes loaded as context. Every commit carries a `Co-Authored-By: Claud
 - **What I did:** set the constraints (DRY/SOLID without speculative abstraction, no tautological tests, an
   explicit race/TOCTOU review), chose between options where the brief was open, reviewed the code, and ran
   everything. I can explain each decision above.
-- **How it was verified:** nothing was accepted on the AI's word. The 126 automated tests run over HTTP against a
-  real Postgres 18 container; the Compose stack was exercised by hand as listed above; and a separate AI review
-  pass read the code without seeing the author's reasoning.
-- **Problems caught in review** (each now fixed and covered by a test): a mutable WHERE-clause builder that let the
-  page cursor leak into the totals query; empty query parameters (`?userId=`) silently widening an audit query to all
-  users; and a crafted pagination cursor that could reach Postgres with an out-of-range timestamp (500 instead of
-  400).
+- **How it was verified:** nothing was accepted on the AI's word. The 138 automated tests run over HTTP against a
+  real Postgres 18 container (and in GitHub Actions on every push); the Compose stack was exercised by hand as
+  listed above, including from a clean clone; and a separate AI review pass read the code cold, without the
+  author's reasoning, and checked driver and pool behaviour in the actual jars.
+- **Problems caught in review** (each fixed and covered by a test):
+  - a mutable WHERE-clause builder that let the page cursor leak into the totals query;
+  - empty query parameters (`?userId=`) silently widening an audit query to all users;
+  - summed counts overflowing a Java `long` (a permanent 500 for that window), now capped per event and summed
+    exactly;
+  - NUL and unpaired-surrogate text: a 500, or two distinct eventIds silently stored as the same key;
+  - a pagination cursor exposing a global row id, which let one tenant estimate others' volume;
+  - crafted cursors reaching Postgres with out-of-range timestamps.
+- **Review advice I declined:** removing the explicit reset of pooled-connection state. The pool does reset it,
+  but a write running in a leftover read-only or snapshot transaction would be a correctness bug, so the code
+  doesn't rely on that.
