@@ -241,8 +241,31 @@ for regional DR. Flyway migrations are forward-only and run once per release (Jo
   (Compose mounts the public key). Production uses the IdP's JWKS.
 - Retention/partitioning is designed above but not implemented.
 
+## Verified by hand against the Compose stack
+Run on Docker Desktop (Engine 29) from this repository:
+- every curl example above: `201 ACCEPTED`, replay `200 DUPLICATE`, changed data `409`, invalid body `400` listing
+  all six bad fields, expired token `401`, read token on POST `403`, `tenant-b` sees zero of `tenant-a`'s events;
+- `scripts/restart-check.sh`: `PASS` (total unchanged and replay still `200` after restarting the app, then Postgres);
+- `docker compose stop db` → `POST` answers `503` + `Retry-After: 2` in 17 ms; after `docker compose start db` the
+  same event is accepted once and counted once;
+- the app container runs as a non-root user (uid 185).
+
 ## Time spent
 PLACEHOLDER_TIME
 
 ## How I used AI
-PLACEHOLDER_AI
+I used **Claude Code (Claude Opus 5.5)** in VS Code as a pair programmer, with my own Java/Quarkus and PostgreSQL
+reference notes loaded as context. Every commit carries a `Co-Authored-By: Claude` trailer.
+
+- **What the AI did:** turned the brief into the requirements checklist and assumptions, proposed the design,
+  and wrote most of the code, tests, scripts and this README draft.
+- **What I did:** set the constraints (DRY/SOLID without speculative abstraction, no tautological tests, an
+  explicit race/TOCTOU review), chose between options where the brief was open, reviewed the code, and ran
+  everything. I can explain each decision above.
+- **How it was verified:** nothing was accepted on the AI's word. The 125 automated tests run over HTTP against a
+  real Postgres 18 container; the Compose stack was exercised by hand as listed above; and a separate AI review
+  pass read the code without seeing the author's reasoning.
+- **Problems caught in review** (each now fixed and covered by a test): a mutable WHERE-clause builder that let the
+  page cursor leak into the totals query; empty query parameters (`?userId=`) silently widening an audit query to all
+  users; and a crafted pagination cursor that could reach Postgres with an out-of-range timestamp (500 instead of
+  400).

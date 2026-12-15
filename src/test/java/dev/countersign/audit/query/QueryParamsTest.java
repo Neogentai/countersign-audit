@@ -19,8 +19,8 @@ class QueryParamsTest {
         assertThat(QueryParams.Cursor.decode(cursor.encode())).isEqualTo(cursor);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"", "!!!", "bm90LWEtY3Vyc29y", "OjE"})
+    @ParameterizedTest // "", junk, "not-a-cursor", ":1", "6311390400000000000:1" (year ~202000)
+    @ValueSource(strings = {"", "!!!", "bm90LWEtY3Vyc29y", "OjE", "NjMxMTM5MDQwMDAwMDAwMDAwMDox"})
     void garbageCursorIsRejected(String raw) {
         var v = new Validation();
         assertThat(QueryParams.cursor(v, raw)).isNull();

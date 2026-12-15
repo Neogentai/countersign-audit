@@ -1,5 +1,6 @@
 package dev.countersign.audit.query;
 
+import dev.countersign.audit.common.Timestamps;
 import dev.countersign.audit.common.Validation;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.nio.charset.StandardCharsets;
@@ -42,8 +43,12 @@ final class QueryParams {
             }
             long micros = Long.parseLong(decoded.substring(0, colon));
             long id = Long.parseLong(decoded.substring(colon + 1));
-            return new Cursor(Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L),
-                    Math.floorMod(micros, 1_000_000L) * 1_000L), id);
+            Instant at = Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L),
+                    Math.floorMod(micros, 1_000_000L) * 1_000L);
+            if (!Timestamps.isSupported(at)) {
+                throw new IllegalArgumentException("cursor position out of range");
+            }
+            return new Cursor(at, id);
         }
     }
 

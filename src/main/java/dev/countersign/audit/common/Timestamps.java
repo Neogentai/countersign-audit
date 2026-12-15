@@ -12,19 +12,25 @@ public final class Timestamps {
 
     private Timestamps() {}
 
+    private static final Instant MIN = Instant.parse("0001-01-01T00:00:00Z");
+    private static final Instant MAX = Instant.parse("9999-12-31T23:59:59.999999Z");
+
     /**
-     * Empty when the text is not an ISO 8601 date-time with an offset, or is outside years 1..9999.
+     * Empty when the text is not an ISO 8601 date-time with an offset, or is outside the supported range.
      * Truncates to microseconds because that is what timestamptz stores.
      */
     public static Optional<Instant> parseWithOffset(String text) {
         try {
-            OffsetDateTime parsed = OffsetDateTime.parse(text, DateTimeFormatter.ISO_OFFSET_DATE_TIME);
-            if (parsed.getYear() < 1 || parsed.getYear() > 9999) {
-                return Optional.empty();
-            }
-            return Optional.of(parsed.toInstant().truncatedTo(ChronoUnit.MICROS));
+            Instant instant = OffsetDateTime.parse(text, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant()
+                    .truncatedTo(ChronoUnit.MICROS);
+            return isSupported(instant) ? Optional.of(instant) : Optional.empty();
         } catch (DateTimeParseException e) {
             return Optional.empty();
         }
+    }
+
+    /** Years 1..9999 UTC: well inside timestamptz, and what ISO 8601 without extensions can express. */
+    public static boolean isSupported(Instant instant) {
+        return !instant.isBefore(MIN) && !instant.isAfter(MAX);
     }
 }
