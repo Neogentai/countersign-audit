@@ -258,7 +258,10 @@ Run on Docker Desktop (Engine 29) from this repository:
 - the app container runs as a non-root user (uid 185).
 
 ## Time spent
-PLACEHOLDER_TIME
+About **40 minutes** of the 120-minute limit, from the start of the timer to the final commit (1:22 remained).
+That covers reading the brief, the build, the test iterations, an independent review and its fixes, and the
+Compose, restart and clean-clone checks. JDK, Maven and the Docker base images were installed and cached before the
+timer started.
 
 ## How I used AI
 I used **Claude Code (Claude Opus 5.5)** in VS Code as a pair programmer, with my own Java/Quarkus and PostgreSQL
